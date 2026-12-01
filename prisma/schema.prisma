@@ -1,0 +1,411 @@
+// Event Marketplace — Pune MVP
+// PostgreSQL (works with Supabase). Set DATABASE_URL (pooled) and DIRECT_URL (direct) in .env.
+
+generator client {
+  provider   = "prisma-client-js"
+  engineType = "client" // query compiler + driver adapter (@prisma/adapter-pg); no native query engine needed
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+// ───────────────────────── Enums ─────────────────────────
+
+enum ListingKind {
+  VENUE // function halls / venues
+  VENDOR // every other event service
+}
+
+/// Publication state. Only APPROVED listings are shown publicly.
+enum ListingStatus {
+  DRAFT
+  PENDING_REVIEW
+  APPROVED
+  REJECTED
+  ARCHIVED
+}
+
+/// Trust level. "VERIFIED" may only be set when the required checks are ticked (enforced in src/lib/verification.ts).
+enum VerificationStatus {
+  UNVERIFIED
+  IN_PROGRESS
+  PARTIALLY_VERIFIED
+  VERIFIED
+  REJECTED
+}
+
+enum PriceUnit {
+  PER_EVENT
+  PER_DAY
+  PER_PLATE
+  PER_PERSON
+  PER_HOUR
+  PER_KM
+  PER_ROOM_NIGHT
+  ON_REQUEST
+}
+
+enum AcType {
+  AC
+  NON_AC
+  BOTH
+}
+
+enum CateringPolicy {
+  IN_HOUSE_ONLY
+  OUTSIDE_ALLOWED
+  BOTH
+  NOT_AVAILABLE
+}
+
+enum EnquiryType {
+  LISTING
+  PLAN
+  GENERAL
+}
+
+enum EnquiryStatus {
+  NEW
+  CONTACTED
+  QUALIFIED
+  CONFIRMED
+  CLOSED
+  SPAM
+}
+
+enum ApplicationStatus {
+  NEW
+  IN_REVIEW
+  NEEDS_INFO
+  APPROVED
+  REJECTED
+}
+
+enum ApplicationSource {
+  WEBSITE_FORM
+  GOOGLE_SHEET
+  MANUAL
+}
+
+enum ReviewStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+// ───────────────────────── Locations ─────────────────────────
+
+model City {
+  id        String   @id @default(cuid())
+  name      String
+  slug      String   @unique
+  state     String   @default("Maharashtra")
+  latitude  Float?
+  longitude Float?
+  /// Launch control: only active cities are selectable publicly. Others show as "coming soon".
+  isActive  Boolean  @default(false)
+  sortOrder Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  areas        Area[]
+  listings     Listing[]
+  planRequests PlanRequest[]
+}
+
+model Area {
+  id        String   @id @default(cuid())
+  cityId    String
+  name      String
+  slug      String
+  pincode   String?
+  isActive  Boolean  @default(true)
+  sortOrder Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  city     City      @relation(fields: [cityId], references: [id], onDelete: Cascade)
+  listings Listing[]
+
+  @@unique([cityId, slug])
+  @@index([cityId])
+}
+
+// ───────────────────────── Taxonomy ─────────────────────────
+
+model EventType {
+  id          String   @id @default(cuid())
+  name        String
+  slug        String   @unique
+  icon        String   @default("PartyPopper") // lucide icon name
+  description String?
+  isActive    Boolean  @default(true)
+  sortOrder   Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  categories   EventTypeCategory[]
+  listings     Listing[]
+  enquiries    Enquiry[]
+  planRequests PlanRequest[]
+}
+
+model Category {
+  id          String   @id @default(cuid())
+  name        String
+  slug        String   @unique
+  icon        String   @default("Sparkles") // lucide icon name
+  description String?
+  /// true only for the Function Halls / Venues category
+  isVenue     Boolean  @default(false)
+  isActive    Boolean  @default(true)
+  sortOrder   Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  eventTypes EventTypeCategory[]
+  listings   Listing[]
+}
+
+/// Which services are relevant for which event types — powers the Plan My Function checklist.
+model EventTypeCategory {
+  eventTypeId String
+  categoryId  String
+  /// Lower = shown first in the checklist
+  priority    Int     @default(100)
+  /// Essential items are pre-ticked in the checklist
+  essential   Boolean @default(true)
+
+  eventType EventType @relation(fields: [eventTypeId], references: [id], onDelete: Cascade)
+  category  Category  @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+
+  @@id([eventTypeId, categoryId])
+  @@index([categoryId])
+}
+
+// ───────────────────────── Listings ─────────────────────────
+
+/// One table for halls and service vendors. Venue-only fields live in VenueDetails.
+model Listing {
+  id          String        @id @default(cuid())
+  kind        ListingKind
+  name        String
+  slug        String        @unique
+  tagline     String?
+  description String?
+  categoryId  String
+  cityId      String
+  areaId      String?
+  address     String?
+  pincode     String?
+  latitude    Float?
+  longitude   Float?
+  googleMapsUrl String?
+
+  // contact
+  ownerName   String?
+  contactPhone String?
+  whatsapp    String?
+  email       String?
+  website     String?
+  instagram   String?
+  facebook    String?
+  youtube     String?
+
+  // media (URLs — Supabase Storage, Google Drive, or /uploads in dev)
+  coverImage  String?
+  images      String[] @default([])
+
+  // pricing (INR). Approximate; always "on request" if both are null.
+  priceMin    Int?
+  priceMax    Int?
+  priceUnit   PriceUnit @default(ON_REQUEST)
+  priceNote   String?
+
+  services    String[] @default([]) // what the vendor offers / highlights
+  yearsInBusiness Int?
+
+  // workflow
+  status             ListingStatus      @default(DRAFT)
+  verificationStatus VerificationStatus @default(UNVERIFIED)
+  contactVerified    Boolean @default(false)
+  ownerVerified      Boolean @default(false)
+  locationVerified   Boolean @default(false)
+  photosVerified     Boolean @default(false)
+  documentsVerified  Boolean @default(false)
+  verifiedAt         DateTime?
+  verificationNotes  String? // internal only — never shown publicly
+  internalNotes      String? // internal only
+
+  isFeatured Boolean @default(false)
+  /// Clearly labelled demo content. Shown publicly with a "Sample listing" badge.
+  isSample   Boolean @default(false)
+  viewCount  Int     @default(0)
+
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  publishedAt DateTime?
+
+  category   Category        @relation(fields: [categoryId], references: [id])
+  city       City            @relation(fields: [cityId], references: [id])
+  area       Area?           @relation(fields: [areaId], references: [id])
+  venue      VenueDetails?
+  eventTypes EventType[]
+  enquiries  Enquiry[]
+  reviews    Review[]
+  application VendorApplication?
+  logs       ActivityLog[]
+
+  @@index([status, kind])
+  @@index([cityId, areaId])
+  @@index([categoryId])
+  @@index([verificationStatus])
+}
+
+model VenueDetails {
+  listingId        String         @id
+  capacityMin      Int?
+  capacityMax      Int?
+  seatingCapacity  Int?
+  acType           AcType         @default(BOTH)
+  hasParking       Boolean        @default(false)
+  parkingCapacity  Int?
+  cateringPolicy   CateringPolicy @default(OUTSIDE_ALLOWED)
+  hasRooms         Boolean        @default(false)
+  roomCount        Int?
+  hasStage         Boolean        @default(false)
+  hasGenerator     Boolean        @default(false)
+  hasBridalRoom    Boolean        @default(false)
+  hasOpenLawn      Boolean        @default(false)
+  facilities       String[]       @default([])
+  rules            String?        // e.g. music cut-off time, decoration rules
+
+  listing Listing @relation(fields: [listingId], references: [id], onDelete: Cascade)
+}
+
+/// Reviews are modelled for the future. Nothing is shown unless a moderator approves it; no fake reviews are seeded.
+model Review {
+  id         String       @id @default(cuid())
+  listingId  String
+  authorName String
+  rating     Int // 1..5
+  comment    String?
+  status     ReviewStatus @default(PENDING)
+  createdAt  DateTime     @default(now())
+
+  listing Listing @relation(fields: [listingId], references: [id], onDelete: Cascade)
+
+  @@index([listingId, status])
+}
+
+// ───────────────────────── Leads ─────────────────────────
+
+model Enquiry {
+  id          String        @id @default(cuid())
+  type        EnquiryType   @default(LISTING)
+  listingId   String?
+  eventTypeId String?
+  name        String
+  phone       String
+  email       String?
+  eventDate   DateTime?
+  guestCount  Int?
+  budget      Int?
+  cityText    String?
+  message     String?
+  status      EnquiryStatus @default(NEW)
+  adminNotes  String?
+  /// Placeholder for the future commission model — unused in V1.
+  source      String        @default("website")
+  ipHash      String?
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  listing   Listing?   @relation(fields: [listingId], references: [id], onDelete: SetNull)
+  eventType EventType? @relation(fields: [eventTypeId], references: [id], onDelete: SetNull)
+
+  @@index([status, createdAt])
+  @@index([listingId])
+}
+
+model PlanRequest {
+  id          String   @id @default(cuid())
+  eventTypeId String
+  cityId      String
+  guestCount  Int
+  budget      Int?
+  checklist   Json
+  createdAt   DateTime @default(now())
+
+  eventType EventType @relation(fields: [eventTypeId], references: [id])
+  city      City      @relation(fields: [cityId], references: [id])
+
+  @@index([createdAt])
+}
+
+// ───────────────────────── Vendor onboarding ─────────────────────────
+
+/// Raw vendor submissions: from Google Form → Google Sheet (imported by admin), or the on-site fallback form.
+model VendorApplication {
+  id           String            @id @default(cuid())
+  source       ApplicationSource @default(WEBSITE_FORM)
+  /// Dedupe key (e.g. sheet row fingerprint). Re-importing the same sheet never creates duplicates.
+  sourceKey    String?           @unique
+  businessName String
+  ownerName    String?
+  phone        String?
+  whatsapp     String?
+  email        String?
+  cityText     String?
+  areaText     String?
+  address      String?
+  mapsUrl      String?
+  categoryText String?
+  priceRange   String?
+  photoLinks   String[]          @default([])
+  socialLinks  String?
+  proofsNotes  String?
+  details      String?
+  rawData      Json?
+  status       ApplicationStatus @default(NEW)
+  reviewNote   String?
+  listingId    String?           @unique
+  submittedAt  DateTime          @default(now())
+  updatedAt    DateTime          @updatedAt
+
+  listing Listing? @relation(fields: [listingId], references: [id], onDelete: SetNull)
+
+  @@index([status, submittedAt])
+}
+
+// ───────────────────────── Admin ─────────────────────────
+
+model AdminUser {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  name         String?
+  passwordHash String
+  createdAt    DateTime @default(now())
+  lastLoginAt  DateTime?
+}
+
+model ActivityLog {
+  id        String   @id @default(cuid())
+  listingId String?
+  actor     String
+  action    String
+  detail    String?
+  createdAt DateTime @default(now())
+
+  listing Listing? @relation(fields: [listingId], references: [id], onDelete: SetNull)
+
+  @@index([listingId, createdAt])
+}
+
+// ───────────────────────── Future modules (NOT built in V1) ─────────────────────────
+// Customer accounts, vendor dashboards, bookings, payments and commissions will be added as new
+// models (User, VendorUser, Booking, Payment, CommissionRule) that reference Listing/Enquiry.
+// Nothing in V1 needs to change for that — see docs/ROADMAP.md.

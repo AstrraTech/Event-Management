@@ -1,0 +1,31 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root { color-scheme: light; }
+html { scroll-behavior: smooth; }
+body { @apply bg-paper text-ink font-sans antialiased; }
+h1, h2, h3 { @apply font-display tracking-tight; }
+:focus-visible { outline: 3px solid #F5B72B; outline-offset: 2px; border-radius: 6px; }
+
+@layer components {
+  .container-page { @apply mx-auto w-full max-w-7xl px-4 sm:px-6 lg:px-8; }
+  .btn { @apply inline-flex items-center justify-center gap-2 rounded-full px-5 py-2.5 text-sm font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-60; }
+  .btn-primary { @apply btn bg-peacock-600 text-white hover:bg-peacock-700; }
+  .btn-accent { @apply btn bg-marigold-400 text-ink hover:bg-marigold-300; }
+  .btn-outline { @apply btn border border-line bg-white text-ink hover:border-peacock-500 hover:text-peacock-700; }
+  .btn-ghost { @apply btn text-peacock-700 hover:bg-peacock-50; }
+  .btn-danger { @apply btn bg-bloom-500 text-white hover:bg-bloom-600; }
+  .btn-sm { @apply px-3.5 py-1.5 text-xs; }
+  .field { @apply w-full rounded-xl border border-line bg-white px-3.5 py-2.5 text-sm text-ink placeholder:text-ink-mute focus:border-peacock-500 focus:outline-none focus:ring-2 focus:ring-peacock-200; }
+  .label { @apply mb-1.5 block text-sm font-medium text-ink-soft; }
+  .card { @apply rounded-2xl border border-line bg-white shadow-card; }
+  .chip { @apply inline-flex items-center gap-1.5 rounded-full border border-line bg-white px-3 py-1 text-xs font-medium text-ink-soft; }
+  .prose-page { @apply max-w-3xl space-y-4 text-[15px] leading-7 text-ink-soft; }
+  .prose-page h2 { @apply mt-8 text-2xl text-ink; }
+  .prose-page ul { @apply list-disc space-y-1.5 pl-5; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
+}
